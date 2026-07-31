@@ -1,0 +1,88 @@
+name: Publish fork image to GHCR
+
+# Fork-local publish. Separate from docker-publish.yml so upstream's workflow stays
+# untouched and mergeable — that one also pushes to upstream's Docker Hub, which
+# needs secrets this fork does not have.
+#
+# amd64 only, built on a native amd64 runner. Do NOT add linux/arm64 here via QEMU:
+# the Next.js build forks worker threads and qemu-user deadlocks on them, leaving
+# `npm run build` parked at 0% CPU indefinitely. For arm64, add a second job on an
+# `ubuntu-24.04-arm` runner and merge the manifests — never emulate it.
+
+on:
+  push:
+    branches:
+      - "claude/**"
+  workflow_dispatch:
+    inputs:
+      extra_tag:
+        description: "Additional moving tag to publish alongside sha-<short>"
+        required: false
+        default: "ag-sandbox"
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute tags
+        id: tags
+        run: |
+          set -euo pipefail
+          repo_lc=$(echo "${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')
+          short="sha-$(git rev-parse --short HEAD)"
+          extra="${{ github.event.inputs.extra_tag }}"
+          list="${REGISTRY}/${repo_lc}:${short}"
+          if [ -n "${extra}" ]; then
+            list="${list},${REGISTRY}/${repo_lc}:${extra}"
+          fi
+          echo "list=${list}" >> "$GITHUB_OUTPUT"
+          echo "Publishing: ${list}"
+
+      - name: Build and push (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.tags.outputs.list }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify published architecture
+        run: |
+          set -euo pipefail
+          for ref in $(echo "${{ steps.tags.outputs.list }}" | tr ',' ' '); do
+            raw=$(docker buildx imagetools inspect "$ref" --raw)
+            echo "--- $ref"
+            if echo "$raw" | grep -q '"architecture": *"amd64"' || \
+               docker buildx imagetools inspect "$ref" | grep -q 'linux/amd64'; then
+              echo "ok: linux/amd64 present"
+            else
+              echo "::error::$ref is not linux/amd64"
+              docker buildx imagetools inspect "$ref" || true
+              exit 1
+            fi
+          done
