@@ -59,8 +59,9 @@ describe("Gemini Cloud Code endpoint isolation", () => {
       "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
       expect.objectContaining({ method: "POST" })
     );
-    // Chat transport still uses the daily host to bypass prod 429.
-    expect(antigravity.transport.baseUrls).toEqual(["https://daily-cloudcode-pa.googleapis.com"]);
+    // Chat transport leads with the sandbox daily host, falling back to daily then prod.
+    expect(antigravity.transport.baseUrls[0]).toBe("https://daily-cloudcode-pa.sandbox.googleapis.com");
+    expect(antigravity.transport.baseUrls).toContain("https://daily-cloudcode-pa.googleapis.com");
     removeConnection(connectionId);
   });
 });
