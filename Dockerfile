@@ -19,6 +19,9 @@ FROM ${NODE_IMAGE} AS runner
 WORKDIR /app
 
 LABEL org.opencontainers.image.title="9router"
+# Links the published GHCR package to the source repo (package sidebar + provenance).
+LABEL org.opencontainers.image.source="https://github.com/travisgroth/9router"
+LABEL org.opencontainers.image.description="9Router — local AI routing gateway + dashboard"
 
 ENV NODE_ENV=production
 ENV PORT=20128
