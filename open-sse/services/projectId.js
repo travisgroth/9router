@@ -16,6 +16,20 @@ const projectIdCache = new Map();
 /** How long a cached project ID is considered fresh (1 hour). */
 const CACHE_TTL_MS = 60 * 60 * 1000;
 
+/**
+ * How long a *failed* lookup is remembered (10 min).
+ *
+ * Consumer / free-tier Antigravity accounts have no cloudaicompanionProject at all,
+ * so the lookup legitimately resolves to nothing. Without a negative entry every
+ * request replays loadCodeAssist + onboardUser inline (see chat.js), which is both
+ * slow and a burst of identical upstream calls. Kept well below CACHE_TTL_MS so an
+ * account that later gains a project still picks it up on its own.
+ */
+const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+/** Entries resolving to no project expire sooner than successful ones. */
+const cacheTtlFor = (projectId) => (projectId ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS);
+
 // ─── Pending-fetch deduplication ─────────────────────────────────────────────
 // connectionId -> { promise: Promise<string|null>, controller: AbortController, startedAt: number }
 const pendingFetches = new Map();
@@ -34,7 +48,7 @@ export function cleanupNow() {
     const now = Date.now();
 
     for (const [id, entry] of projectIdCache) {
-        if (!entry || now - entry.fetchedAt >= CACHE_TTL_MS) {
+        if (!entry || now - entry.fetchedAt >= cacheTtlFor(entry.projectId)) {
             projectIdCache.delete(id);
         }
     }
@@ -86,9 +100,9 @@ startCacheCleanup();
 export async function getProjectIdForConnection(connectionId, accessToken, provider = "gemini-cli") {
     if (!connectionId || !accessToken) return null;
 
-    // Return cached value if still fresh
+    // Return cached value if still fresh (negative entries included — see cacheTtlFor)
     const cached = projectIdCache.get(connectionId);
-    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    if (cached && Date.now() - cached.fetchedAt < cacheTtlFor(cached.projectId)) {
         return cached.projectId;
     }
 
@@ -103,13 +117,15 @@ export async function getProjectIdForConnection(connectionId, accessToken, provi
     const promise = (async () => {
         try {
             const projectId = await fetchProjectId(accessToken, controller.signal, provider);
-            if (projectId) {
-                projectIdCache.set(connectionId, {projectId, fetchedAt: Date.now()});
-                return projectId;
+            // Cache the miss too, so a connection without a project stops re-fetching
+            // on every request. invalidateProjectId() clears it on token refresh.
+            projectIdCache.set(connectionId, {projectId: projectId || null, fetchedAt: Date.now()});
+            if (!projectId) {
+                console.warn("[ProjectId] no projectId for connection", connectionId.slice(0, 8), "— using generated id for", Math.round(NEGATIVE_CACHE_TTL_MS / 60000), "min");
             }
-            console.warn("[ProjectId] could not fetch projectId for connection", connectionId.slice(0, 8));
-            return null;
+            return projectId || null;
         } catch (error) {
+            projectIdCache.set(connectionId, {projectId: null, fetchedAt: Date.now()});
             console.warn(`[ProjectId] Error fetching project ID: ${error.message}`);
             return null;
         } finally {
@@ -236,7 +252,12 @@ async function onboardUser(accessToken, tierID, externalSignal, endpoints) {
                     console.log(`[ProjectId] Successfully onboarded, project ID: ${projectId}`);
                     return projectId;
                 }
-                throw new Error("onboardUser done but no project_id in response");
+                // Terminal, not transient: the server finished onboarding and reported no
+                // project. Consumer / free-tier Antigravity accounts have none, so resending
+                // an identical request just returns an identical answer. Give up here rather
+                // than burning the remaining attempts (and their sleeps) on a fixed outcome.
+                console.log("[ProjectId] onboardUser completed with no project — expected for consumer accounts");
+                return null;
             }
 
             // Server not done yet – wait and retry
