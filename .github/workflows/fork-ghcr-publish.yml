@@ -75,14 +75,14 @@ jobs:
         run: |
           set -euo pipefail
           for ref in $(echo "${{ steps.tags.outputs.list }}" | tr ',' ' '); do
-            raw=$(docker buildx imagetools inspect "$ref" --raw)
             echo "--- $ref"
-            if echo "$raw" | grep -q '"architecture": *"amd64"' || \
-               docker buildx imagetools inspect "$ref" | grep -q 'linux/amd64'; then
+            image=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}')
+            if echo "$image" | jq -e \
+              '.architecture == "amd64" and .os == "linux"' >/dev/null; then
               echo "ok: linux/amd64 present"
             else
               echo "::error::$ref is not linux/amd64"
-              docker buildx imagetools inspect "$ref" || true
+              echo "$image" | jq '{architecture, os}'
               exit 1
             fi
           done
