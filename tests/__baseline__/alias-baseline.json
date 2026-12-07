@@ -143,7 +143,10 @@
     "qwencloud": "qwencloud",
     "qwen-cloud": "qwencloud",
     "gaip": "google-ai-plan",
-    "google-ai-plan": "google-ai-plan"
+    "google-ai-plan": "google-ai-plan",
+    "aacp": "antigravity-acp",
+    "antigravity-cli": "antigravity-acp",
+    "antigravity-acp": "antigravity-acp"
   },
   "idToAlias": {
     "agnes": "agnes",
@@ -153,6 +156,7 @@
     "alitp-intl": "alitp-intl",
     "anthropic": "anthropic",
     "antigravity": "ag",
+    "antigravity-acp": "aacp",
     "api-airforce": "af",
     "assemblyai": "assemblyai",
     "atria": "atria",
@@ -298,6 +302,7 @@
     "zed": "zd"
   },
   "modelKeys": [
+    "aacp",
     "af",
     "ag",
     "agnes",
